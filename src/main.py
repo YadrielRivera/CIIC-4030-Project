@@ -734,6 +734,60 @@ def parse(source):
   lexer.lineno = 1
   return parser.parse(source, lexer=lexer)
 
+# Collect function definitions from AST and store them in a dictionary
+def collect_functions(program_ast):
+    function_registry = {}
+
+    #Use enumerate to get the position of each function in the program body and AST node
+    for position, node in enumerate(program_ast['body']):
+        if node['type'] == 'function':
+            #Register the function name, its AST node, and its position in the program body
+            function_registry[node['name']] = {
+                'definition': node,
+                'position': position
+            }
+
+    return function_registry
+
+
+# To bind evaluated arguments to their function parameters 
+def bind_parameters(function_def, argument_values):
+    parameters = function_def['params']
+
+    # Compare the number of provided arguments against the number of expected parameters
+    if len(parameters) != len(argument_values):
+        print(
+            f"Error: function '{function_def['name']}' expected "
+            f"{len(parameters)} argument(s), received {len(argument_values)}",
+            file=sys.stderr
+        )
+        sys.exit(1)
+
+    # Zip() pairs the parameters with the argument values 
+    return dict(zip(parameters, argument_values))
+
+
+# Create stacks to manage activation records for function calls
+class CallStack:
+    def __init__(self):
+        self.frames = []
+
+    #Adds a new function call with its name and environment 
+    def push(self, function_name, environment):
+        frame = {
+            'function': function_name,
+            'environment': environment
+        }
+        self.frames.append(frame)
+        return frame 
+
+    def pop(self):
+        return self.frames.pop()
+
+    #Retrieve the current executing function's frame
+    def current(self):
+        return self.frames[-1] if self.frames else None
+
 
 def OpenFile():
    file_name = sys.argv[1]
