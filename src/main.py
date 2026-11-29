@@ -474,6 +474,12 @@ parser = yacc.yacc()
 # INTERPRETER CODE
 class InterpreterError(Exception):
     pass
+
+# Signals a function return and carries the return value
+class ReturnSignal(Exception):
+    def __init__(self, value):
+        self.value = value
+
 class Scope():
     # A parent will be None only if that parent is the global scope or the child is Global itself
     def __init__(self, parent=None):
