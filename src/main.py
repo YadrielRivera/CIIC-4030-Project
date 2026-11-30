@@ -948,6 +948,7 @@ def main():
       execute_program(program_ast)
 
   except InterpreterError as error:
+      sys.stdout.flush()
       print(f"ERROR {error}", file=sys.stderr)
       sys.exit(0)
   
