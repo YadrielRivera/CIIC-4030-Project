@@ -17,6 +17,9 @@ keywords = {
   'print': 'PRINT',
   'true': 'TRUE',
   'false': 'FALSE',
+  'array': 'ARRAY',
+  'int': 'INT_TYPE',
+  'float': 'FLOAT_TYPE',
 }
 
 literals = [';', '(', ')', '{', '}', ','] # Special symbols
@@ -355,6 +358,20 @@ def p_term_function_call(p):
     'term : function_call'
     p[0] = p[1]
 
+def p_term_array(p):
+    'term : ARRAY "(" array_element_type "," expression ")"'
+    p[0] = {
+        'type': 'array',
+        'element_type': p[3],
+        'length': p[5],
+        'line': p.lineno(1)
+    }
+
+def p_array_element_type(p):
+    '''array_element_type : INT_TYPE
+                          | FLOAT_TYPE'''
+    p[0] = p[1]
+
 def p_term_paren(p):
     'term : "(" expression ")"'
     p[0] = p[2]   # keep the inner expression; parentheses only group
@@ -459,6 +476,7 @@ def p_error(p):
                     break
 
         print(f"Syntax error at line {p.lineno}: unexpected token {p.value!r}")
+        sys.exit(0)
     else:
         if code.count('{') > code.count('}'):
             print("Error: missing closing '}'")
@@ -474,6 +492,12 @@ parser = yacc.yacc()
 # INTERPRETER CODE
 class InterpreterError(Exception):
     pass
+
+# Signals a function return and carries the return value
+class ReturnSignal(Exception):
+    def __init__(self, value):
+        self.value = value
+
 class Scope():
     # A parent will be None only if that parent is the global scope or the child is Global itself
     def __init__(self, parent=None):
@@ -492,7 +516,7 @@ class Scope():
         
         if self.parent_scope is not None:
             return self.parent_scope.lookup(name)
-        raise InterpreterError("Undefined variable.")
+        raise InterpreterError("(undefined variable)")
     
 
     def assign(self, name, value):
@@ -564,6 +588,15 @@ def Evaluate_expression(node, env: ScopeEnvironment):
       return node['value']
     elif node_type == 'identifier':
       return env.curr_scope.lookup(node['name'])
+    elif node_type == 'array':
+        length = Evaluate_expression(node['length'], env)
+        if not isinstance(length, int) or isinstance(length, bool) or length < 0:
+            raise InterpreterError("Array length must be a non-negative integer.")
+
+        element_type = node['element_type']
+        call_stack.allocate(length * 4)
+        initial_value = 0 if element_type == 'int' else 0.0
+        return [initial_value] * length
     elif node_type == 'unary':
         val = Evaluate_expression(node['operand'], env)
         if node['op'] == '-' and is_number(val):
@@ -589,7 +622,10 @@ def Evaluate_expression(node, env: ScopeEnvironment):
         elif op == '/':
             NumberCheck(op, left, right)
             if right == 0:
-                raise InterpreterError("Division by zero.")
+                raise InterpreterError("(division by zero)")
+            if isinstance(left, int) and isinstance(right, int):
+                quotient = abs(left) // abs(right)
+                return -quotient if (left < 0) != (right < 0) else quotient
             return left / right
         elif op == '%':
             NumberCheck(op, left, right)
@@ -619,6 +655,8 @@ def Evaluate_expression(node, env: ScopeEnvironment):
                 return left or right
         else:
             raise InterpreterError(f"Unknown binary operator '{op}'.")
+    elif node_type == 'call':
+        return execute_function_call(node, env, function_registry, call_stack)
     else:
         raise InterpreterError(f"Unknown expression type '{node_type}'.")
     
@@ -649,9 +687,24 @@ def execute_statement(node, env):
     elif stmt_type == 'block':                execute_block(node, env)
     elif stmt_type == 'print':                execute_print(node, env)
     elif stmt_type == 'expression_statement': execute_expression_statement(node, env)
-    # [Issue Step 4] — 'return' statements handled by the function-runtime ticket.
+    elif stmt_type == 'return': execute_return(node, env)
     else:
         raise InterpreterError(f"Unknown statement type '{stmt_type}'.")
+
+# Evaluate a return expression and signal function to stop executing
+def execute_return(node, env):
+
+    #Prevent ReturnSignal errors when return is used outside a function
+    if call_stack.current() is None:
+        raise InterpreterError("Return statement outside of function.")
+    
+    value = None
+
+    if node.get('value') is not None:
+        value = Evaluate_expression(node['value'], env)
+
+    raise ReturnSignal(value)
+
 
 # let x = expr;  -> declare in current scope 
 def execute_assignment(node, env):
@@ -734,6 +787,135 @@ def parse(source):
   lexer.lineno = 1
   return parser.parse(source, lexer=lexer)
 
+# To bind evaluated arguments to their function parameters 
+def bind_parameters(function_def, argument_values):
+    parameters = function_def['params']
+
+    # Compare the number of provided arguments against the number of expected parameters
+    if len(parameters) != len(argument_values):
+        print("ERROR (wrong number of arguments)",file=sys.stderr)
+        sys.exit(0)
+
+    # Zip() pairs the parameters with the argument values 
+    return dict(zip(parameters, argument_values))
+
+
+# Create an isolated local environment for a function call 
+def create_function_environment(function_def, argument_values):
+    bindings = bind_parameters(function_def, argument_values)
+
+    # Create a new scope for the function call, with no parent scope to ensure isolation
+    function_scope = Scope(parent=None) 
+
+    for name, value in bindings.items():
+        function_scope.define(name, value)
+
+    return ScopeEnvironment(function_scope)
+
+
+# Create stacks to manage activation records for function calls
+class CallStack:
+    def __init__(self):
+        self.frames = []
+
+    #Adds a new function call with its environment and memory information
+    def push(self, function_name, environment, memory_budget=None):
+        frame = {
+            'function': function_name,
+            'environment': environment,
+            'memory_budget': memory_budget,
+            'memory_used': 0
+        }
+        self.frames.append(frame)
+        return frame 
+
+    def pop(self):
+        return self.frames.pop()
+
+    #Retrieve the current executing function's frame
+    def current(self):
+        return self.frames[-1] if self.frames else None
+
+    # Record memory allocation and check the function's memory budget
+    def allocate(self, size):
+        frame = self.current()
+
+        if frame is None:
+            raise InterpreterError("Memory allocation outside a function.")
+
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            raise InterpreterError("Invalid memory allocation size.")
+
+        new_usage = frame['memory_used'] + size
+        budget = frame['memory_budget']
+
+        if budget is not None and new_usage > budget:
+            raise InterpreterError("(memory budget exceeded)")
+
+        frame['memory_used'] = new_usage
+
+function_registry = {}
+call_stack = CallStack()
+
+# Execute a function body and handle its return value
+def run_function(function_def, argument_values, call_stack):
+    function_env = create_function_environment(function_def, argument_values)
+
+    #Convert the function's memory annotation to bytes
+    memory_annotation = function_def.get('memory')
+    memory_budget = None 
+
+    if memory_annotation is not None:
+        memory_budget = process_mem_anots(memory_annotation) 
+
+    call_stack.push(function_def['name'], function_env, memory_budget)
+
+    try:
+        execute_block(function_def['body'], function_env)
+    except ReturnSignal as return_signal:
+        return return_signal.value
+    finally:
+        call_stack.pop()
+
+    return None  # If no return statement is encountered, return None
+
+# Finds a registered function, evaluates its arguments, and executes it
+def execute_function_call(call_node, env, function_registry, call_stack):
+    function_name = call_node['callee']
+
+    if function_name not in function_registry:
+        raise InterpreterError(f"(undefined function)")
+
+    function_def = function_registry[function_name]['definition']
+
+    argument_values = [
+        Evaluate_expression(arg, env) for arg in call_node['args']
+    ]
+
+    return run_function(function_def, argument_values, call_stack)
+
+# Execute the program's top-level elements in source order
+def execute_program(program_ast):
+    function_registry.clear()
+    call_stack.frames.clear()
+
+    program_env = ScopeEnvironment(Scope(parent=None)) # Create the program's environment
+    for position, node in enumerate(program_ast['body']):
+        if node['type'] == 'function':
+            function_name = node['name']
+
+            if function_name in function_registry:
+                raise InterpreterError(
+                    f"Function '{function_name}' already defined."
+                )
+            function_registry[function_name] = {
+                'definition': node,
+                'position': position
+            }
+        # Execute ordinary statements 
+        else:
+            execute_statement(node, program_env)
+
 
 def OpenFile():
    file_name = sys.argv[1]
@@ -760,9 +942,15 @@ def main():
       return
 
   with file:
-      parse(file.read())
+      program_ast = parse(file.read()) # Store AST in program_ast
 
-  print("Parsed successfully")
+  try:
+      execute_program(program_ast)
+
+  except InterpreterError as error:
+      sys.stdout.flush()
+      print(f"ERROR {error}", file=sys.stderr)
+      sys.exit(0)
   
 
 if __name__ == '__main__':
