@@ -17,6 +17,9 @@ keywords = {
   'print': 'PRINT',
   'true': 'TRUE',
   'false': 'FALSE',
+  'array': 'ARRAY',
+  'int': 'INT_TYPE',
+  'float': 'FLOAT_TYPE',
 }
 
 literals = [';', '(', ')', '{', '}', ','] # Special symbols
@@ -355,6 +358,20 @@ def p_term_function_call(p):
     'term : function_call'
     p[0] = p[1]
 
+def p_term_array(p):
+    'term : ARRAY "(" array_element_type "," expression ")"'
+    p[0] = {
+        'type': 'array',
+        'element_type': p[3],
+        'length': p[5],
+        'line': p.lineno(1)
+    }
+
+def p_array_element_type(p):
+    '''array_element_type : INT_TYPE
+                          | FLOAT_TYPE'''
+    p[0] = p[1]
+
 def p_term_paren(p):
     'term : "(" expression ")"'
     p[0] = p[2]   # keep the inner expression; parentheses only group
@@ -571,6 +588,15 @@ def Evaluate_expression(node, env: ScopeEnvironment):
       return node['value']
     elif node_type == 'identifier':
       return env.curr_scope.lookup(node['name'])
+    elif node_type == 'array':
+        length = Evaluate_expression(node['length'], env)
+        if not isinstance(length, int) or isinstance(length, bool) or length < 0:
+            raise InterpreterError("Array length must be a non-negative integer.")
+
+        element_type = node['element_type']
+        call_stack.allocate(length * 4)
+        initial_value = 0 if element_type == 'int' else 0.0
+        return [initial_value] * length
     elif node_type == 'unary':
         val = Evaluate_expression(node['operand'], env)
         if node['op'] == '-' and is_number(val):
@@ -824,10 +850,7 @@ class CallStack:
         budget = frame['memory_budget']
 
         if budget is not None and new_usage > budget:
-            raise InterpreterError(
-                f"Function '{frame['function']}' exceeded its memory budget "
-                f"({new_usage} > {budget} bytes)."
-            )
+            raise InterpreterError("(memory budget exceeded)")
 
         frame['memory_used'] = new_usage
 
