@@ -597,6 +597,9 @@ def Evaluate_expression(node, env: ScopeEnvironment):
             NumberCheck(op, left, right)
             if right == 0:
                 raise InterpreterError("(division by zero)")
+            if isinstance(left, int) and isinstance(right, int):
+                quotient = abs(left) // abs(right)
+                return -quotient if (left < 0) != (right < 0) else quotient
             return left / right
         elif op == '%':
             NumberCheck(op, left, right)
