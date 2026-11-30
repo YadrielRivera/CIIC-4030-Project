@@ -77,10 +77,10 @@ def t_STRING(t):
 def t_error(t):
     if t.value[0] == '"':
         print(f"Error: malformed string at line {t.lineno}")
-        sys.exit(1)
+        sys.exit(0)
 
     print(f"Error: unexpected token ‘{t.value[0]}’ at line {t.lineno}") #Retrieves first unrecognized character from line number maintained by the lexer
-    sys.exit(1)
+    sys.exit(0)
 
 lexer = lex.lex()
 
@@ -139,7 +139,7 @@ def p_unit(p):
    }
    if p[1] not in valid_units:
       print(f"Error: invalid memory unit '{p[1]}' at line {p.lineno(1)}")
-      sys.exit(1)
+      sys.exit(0)
 
    p[0] = p[1]
 
@@ -442,11 +442,11 @@ def p_error(p):
 
         if p.type == ')' and source[:p.lexpos].rstrip().endswith('@memory('):
             print(f"Error: malformed @memory annotation at line {p.lineno}")
-            sys.exit(1)
+            sys.exit(0)
 
         if p.type == '{' and prefix.count('(') > prefix.count(')'):
             print(f"Error: missing closing ')' at line {p.lineno}")
-            sys.exit(1)
+            sys.exit(0)
 
         if p.type == 'PRINT':
             previous_lines = source[:p.lexpos].splitlines()
@@ -455,19 +455,19 @@ def p_error(p):
                 if previous_line:
                     if previous_line.startswith('let ') and not previous_line.endswith(';'):
                         print(f"Error: expected ‘;’ at line {line_number}")
-                        sys.exit(1)
+                        sys.exit(0)
                     break
 
         print(f"Syntax error at line {p.lineno}: unexpected token {p.value!r}")
-        sys.exit(1)
+        sys.exit(0)
     else:
         if code.count('{') > code.count('}'):
             print("Error: missing closing '}'")
-            sys.exit(1)
+            sys.exit(0)
 
     print(f"Syntax error at end of input at line {lexer.lineno}")
 
-    sys.exit(1)
+    sys.exit(0)
 
 
 parser = yacc.yacc()
@@ -499,7 +499,7 @@ class Scope():
         
         if self.parent_scope is not None:
             return self.parent_scope.lookup(name)
-        raise InterpreterError("Undefined variable.")
+        raise InterpreterError("(undefined variable)")
     
 
     def assign(self, name, value):
@@ -596,7 +596,7 @@ def Evaluate_expression(node, env: ScopeEnvironment):
         elif op == '/':
             NumberCheck(op, left, right)
             if right == 0:
-                raise InterpreterError("Division by zero.")
+                raise InterpreterError("(division by zero)")
             return left / right
         elif op == '%':
             NumberCheck(op, left, right)
@@ -764,12 +764,8 @@ def bind_parameters(function_def, argument_values):
 
     # Compare the number of provided arguments against the number of expected parameters
     if len(parameters) != len(argument_values):
-        print(
-            f"Error: function '{function_def['name']}' expected "
-            f"{len(parameters)} argument(s), received {len(argument_values)}",
-            file=sys.stderr
-        )
-        sys.exit(1)
+        print("ERROR (wrong number of arguments)",file=sys.stderr)
+        sys.exit(0)
 
     # Zip() pairs the parameters with the argument values 
     return dict(zip(parameters, argument_values))
@@ -862,7 +858,7 @@ def execute_function_call(call_node, env, function_registry, call_stack):
     function_name = call_node['callee']
 
     if function_name not in function_registry:
-        raise InterpreterError(f"Undefined function '{function_name}'.")
+        raise InterpreterError(f"(undefined function)")
 
     function_def = function_registry[function_name]['definition']
 
@@ -926,8 +922,8 @@ def main():
       execute_program(program_ast)
 
   except InterpreterError as error:
-      print(f"Error: {error}", file=sys.stderr)
-      sys.exit(1)
+      print(f"ERROR {error}", file=sys.stderr)
+      sys.exit(0)
   
 
 if __name__ == '__main__':
